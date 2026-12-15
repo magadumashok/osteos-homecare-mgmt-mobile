@@ -198,7 +198,9 @@ export default function MyDutiesScreen({ navigation }) {
             ) : (
               <Pressable onPress={() => confirmSignOut(item)} style={[styles.actionButton, styles.signOut]}>
                 <Ionicons name="log-out-outline" size={18} color={colors.onPrimary} />
-                <Text style={styles.actionText}>Sign out</Text>
+                <Text style={styles.actionText}>
+                  Sign out{(item.end_date || item.date) < date ? ` (${shortDate(item.end_date || item.date)})` : ""}
+                </Text>
               </Pressable>
             )}
           </View>

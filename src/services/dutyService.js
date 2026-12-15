@@ -14,11 +14,12 @@ export const signIn = (id, { time, position }) =>
     })
     .then(message);
 
-/** `earlyReason` is required by the server when signing out before the window opens. */
-export const signOut = (id, { time, position, earlyReason }) =>
+/** The server requires `earlyReason` before the sign-out window opens, `lateReason` after it closes. */
+export const signOut = (id, { time, position, earlyReason, lateReason }) =>
   api
     .post(`duties/${id}/sign-out`, {
       ...(earlyReason ? { early_reason: earlyReason } : {}),
+      ...(lateReason ? { late_reason: lateReason } : {}),
       signout_time: time,
       signout_latitude: position?.latitude ?? null,
       signout_longitude: position?.longitude ?? null,

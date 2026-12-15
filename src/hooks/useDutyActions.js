@@ -27,8 +27,9 @@ export function dutyStatus(duty) {
 /** Sign-in/out happens on the day of the visit, as in the old "today's schedule". */
 export function isActionable(duty) {
   const today = toIsoDate();
-  // A 24-hour day still open (e.g. handover next morning) can always be signed out.
-  if (duty.live_in && duty.sign_in && !duty.sign_out) return true;
+  // Anything signed in to and not yet signed out of (a 24-hour day at handover,
+  // or a visit someone forgot to close) can always be signed out.
+  if (duty.sign_in && !duty.sign_out && !duty.not_attended) return true;
   return duty.date <= today && (duty.end_date || duty.date) >= today;
 }
 
@@ -37,11 +38,12 @@ export function isActionable(duty) {
 const EARLY_MINUTES = 30;
 const LATE_MINUTES = 30;
 // Sign-out is open this long before to this long after the end time. Earlier
-// needs a reason (admins are notified); later only a coordinator can sign out.
+// or later needs a reason (recorded on the duty, and admins are notified).
 const SIGNOUT_EARLY_MINUTES = 30;
 const SIGNOUT_LATE_MINUTES = 30;
 
 const EARLY_REASONS = ["Patient asked me to leave", "Patient admitted to hospital", "Personal emergency", "Feeling unwell"];
+const LATE_REASONS = ["Forgot to sign out", "Patient needed extra care", "Next staff arrived late", "No network / phone issue"];
 
 function at(date, time) {
   const d = fromIsoDate(date);
@@ -104,8 +106,8 @@ export function signInHint(duty) {
  */
 export default function useDutyActions(onChanged) {
   const [busyId, setBusyId] = useState(null);
-  // Signing out before the window opens: { duty, end, patch } while asking why.
-  const [early, setEarly] = useState(null);
+  // Signing out outside the window: { duty, kind: "early" | "late" } while asking why.
+  const [outside, setOutside] = useState(null);
 
   /** Returns true on success. `patch` is applied locally via onChanged(patch). */
   const run = async (duty, request, done, patch) => {
@@ -171,7 +173,7 @@ export default function useDutyActions(onChanged) {
       const from = new Date(end.getTime() - SIGNOUT_EARLY_MINUTES * 60000);
       const until = new Date(end.getTime() + SIGNOUT_LATE_MINUTES * 60000);
       const now = new Date();
-      if (now > until) return signOutClosed(until);
+      if (now > until) return askLateReason(duty, end, until, "24 hours");
       if (now < from) return askEarlyReason(duty, end, "24 hours");
     }
     return Alert.alert(
@@ -204,7 +206,7 @@ export default function useDutyActions(onChanged) {
     if (duty.live_in) return confirmDay(duty, "out");
     const { end, signOutFrom, signOutUntil } = dutyWindow(duty);
     const now = new Date();
-    if (now > signOutUntil) return signOutClosed(signOutUntil);
+    if (now > signOutUntil) return askLateReason(duty, end, signOutUntil, "session");
     if (now < signOutFrom) return askEarlyReason(duty, end, "session");
     return Alert.alert("Sign out", `Finish your visit with ${duty.patient_name || "this patient"} now?`, [
       { text: "Cancel", style: "cancel" },
@@ -221,10 +223,15 @@ export default function useDutyActions(onChanged) {
     ]);
   };
 
-  const signOutClosed = (until) =>
+  /** More than SIGNOUT_LATE_MINUTES after the end: still allowed, with a reason. */
+  const askLateReason = (duty, end, until, what) =>
     Alert.alert(
-      "Sign-out closed",
-      `Sign-out was open until ${clock(until)} on ${shortDate(toIsoDate(until))}, ${SIGNOUT_LATE_MINUTES} minutes after the end time. Ask your coordinator to sign you out.`,
+      "Signing out late",
+      `The ${what} ended at ${clock(end)} on ${shortDate(toIsoDate(end))}. Sign-out after ${clock(until)} needs a reason, and your admin will be notified.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Give reason", onPress: () => setOutside({ duty, kind: "late" }) },
+      ],
     );
 
   /** Leaving more than SIGNOUT_EARLY_MINUTES before the end: warn, then ask why. */
@@ -234,30 +241,35 @@ export default function useDutyActions(onChanged) {
       `The ${what} ends at ${clock(end)}. Signing out more than ${SIGNOUT_EARLY_MINUTES} minutes early needs a reason, and your admin will be notified.`,
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Give reason", onPress: () => setEarly({ duty }) },
+        { text: "Give reason", onPress: () => setOutside({ duty, kind: "early" }) },
       ],
     );
 
-  const submitEarly = (reason) => {
-    const { duty } = early;
-    setEarly(null);
+  const submitReason = (reason) => {
+    const { duty, kind } = outside;
+    setOutside(null);
     const time = nowTime();
+    const late = kind === "late";
     run(
       duty,
-      async () => signOut(duty._id, { time, position: await currentPosition(), earlyReason: reason }),
-      "Signed out. Your admin has been told why you left early.",
-      { sign_out: true, signout_time: time, early_signout: true, early_signout_reason: reason },
+      async () =>
+        signOut(duty._id, { time, position: await currentPosition(), ...(late ? { lateReason: reason } : { earlyReason: reason }) }),
+      late ? "Signed out. Your admin has been told why you signed out late." : "Signed out. Your admin has been told why you left early.",
+      late
+        ? { sign_out: true, signout_time: time, late_signout: true, late_signout_reason: reason }
+        : { sign_out: true, signout_time: time, early_signout: true, early_signout_reason: reason },
     );
   };
 
+  const late = outside?.kind === "late";
   const earlySignOutModal = (
     <NotAttendedModal
-      visible={!!early}
-      onClose={() => setEarly(null)}
-      onSubmit={submitEarly}
-      title="Reason for leaving early"
+      visible={!!outside}
+      onClose={() => setOutside(null)}
+      onSubmit={submitReason}
+      title={late ? "Reason for signing out late" : "Reason for leaving early"}
       subtitle="This is recorded on the duty and sent to your admin."
-      reasons={EARLY_REASONS}
+      reasons={late ? LATE_REASONS : EARLY_REASONS}
     />
   );
 
