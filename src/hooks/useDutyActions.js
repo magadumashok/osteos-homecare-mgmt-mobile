@@ -33,8 +33,9 @@ export function isActionable(duty) {
   return duty.date <= today && (duty.end_date || duty.date) >= today;
 }
 
-// Sign-in opens this long before the start time and closes this long after it.
-// The server has the same limits and has the final say (config/homecare.php).
+// Sign-in opens this long before the start time; later than this long after it
+// needs a reason (half the duty or more late is half pay). The server has the
+// same limits and has the final say (config/homecare.php).
 const EARLY_MINUTES = 30;
 const LATE_MINUTES = 30;
 // Sign-out is open this long before to this long after the end time. Earlier
@@ -44,6 +45,7 @@ const SIGNOUT_LATE_MINUTES = 30;
 
 const EARLY_REASONS = ["Patient asked me to leave", "Patient admitted to hospital", "Personal emergency", "Feeling unwell"];
 const LATE_REASONS = ["Forgot to sign out", "Patient needed extra care", "Next staff arrived late", "No network / phone issue"];
+const LATE_SIGNIN_REASONS = ["Traffic / transport delay", "Forgot to sign in", "Personal emergency", "No network / phone issue"];
 
 function at(date, time) {
   const d = fromIsoDate(date);
@@ -94,10 +96,10 @@ export function signInHint(duty) {
     if (!duty.day_start_time) return "Sign in when you start today's care, and sign out at handover.";
     const { start, signInFrom, signInUntil } = dayWindow(duty);
     const signOutFrom = new Date(start.getTime() - SIGNOUT_EARLY_MINUTES * 60000);
-    return `Sign in between ${clock(signInFrom)} and ${clock(signInUntil)}. Sign out from ${clock(signOutFrom)} the next day.`;
+    return `Sign in between ${clock(signInFrom)} and ${clock(signInUntil)} (later needs a reason). Sign out from ${clock(signOutFrom)} the next day.`;
   }
   const { signInFrom, signInUntil } = dutyWindow(duty);
-  return `Sign in between ${clock(signInFrom)} and ${clock(signInUntil)}`;
+  return `Sign in between ${clock(signInFrom)} and ${clock(signInUntil)}. Later needs a reason; half the duty or more late is half pay.`;
 }
 
 /**
@@ -106,7 +108,7 @@ export function signInHint(duty) {
  */
 export default function useDutyActions(onChanged) {
   const [busyId, setBusyId] = useState(null);
-  // Signing out outside the window: { duty, kind: "early" | "late" } while asking why.
+  // Outside a window: { duty, kind: "early" | "late" (sign-out) | "late_in" (sign-in), halfPay } while asking why.
   const [outside, setOutside] = useState(null);
 
   /** Returns true on success. `patch` is applied locally via onChanged(patch). */
@@ -133,13 +135,12 @@ export default function useDutyActions(onChanged) {
       Alert.alert("Too early", `You can sign in from ${clock(signInFrom)} (${EARLY_MINUTES} minutes before the visit starts).`);
       return;
     }
-    if (now > signInUntil) {
-      Alert.alert(
-        "Sign-in closed",
-        `Sign-in was open until ${clock(signInUntil)}, ${LATE_MINUTES} minutes after the start time. Ask your coordinator to reschedule the duty.`,
-      );
+    const { start, end } = dutyWindow(duty);
+    if (now >= end) {
+      Alert.alert("Duty ended", `This duty ended at ${clock(end)} on ${shortDate(toIsoDate(end))}. Ask your coordinator to sign you in.`);
       return;
     }
+    if (now > signInUntil) return askLateSignIn(duty, start, end, "visit");
     return Alert.alert("Sign in", `Start your visit with ${duty.patient_name || "this patient"} now?`, [
       { text: "Cancel", style: "cancel" },
       {
@@ -164,9 +165,16 @@ export default function useDutyActions(onChanged) {
     const signingIn = direction === "in";
     const who = duty.patient_name || "this patient";
     if (duty.day_start_time && signingIn && !inDayWindow(duty)) {
-      const { signInFrom, signInUntil } = dayWindow(duty);
-      Alert.alert("Sign-in closed", `You can sign in between ${clock(signInFrom)} and ${clock(signInUntil)}. If you missed it, ask your coordinator.`);
-      return;
+      // Past the window: late for the day that started last (today's start
+      // time, or yesterday's if today's is still ahead). The server decides.
+      const { start: todayStart, signInFrom } = dayWindow(duty);
+      const now = new Date();
+      const dayStart = now >= todayStart ? todayStart : new Date(todayStart.getTime() - 86400000);
+      if (toIsoDate(dayStart) < duty.date) {
+        Alert.alert("Too early", `You can sign in from ${clock(signInFrom)} (${EARLY_MINUTES} minutes before the day starts).`);
+        return;
+      }
+      return askLateSignIn(duty, dayStart, new Date(dayStart.getTime() + 86400000), "day");
     }
     if (duty.day_start_time && !signingIn && duty.attendance_date) {
       const end = new Date(at(duty.attendance_date, duty.day_start_time).getTime() + 86400000);
@@ -223,6 +231,24 @@ export default function useDutyActions(onChanged) {
     ]);
   };
 
+  /**
+   * More than LATE_MINUTES after the start: allowed with a reason (admins
+   * are told). Half the duty or more gone means half pay for it.
+   */
+  const askLateSignIn = (duty, start, end, what) => {
+    const now = new Date();
+    const halfPay = (now - start) * 2 >= end - start;
+    return Alert.alert(
+      "Signing in late",
+      `The ${what} started at ${clock(start)} on ${shortDate(toIsoDate(start))}. Signing in more than ${LATE_MINUTES} minutes late needs a reason, and your admin will be notified.` +
+        (halfPay ? "\n\nHalf the duty or more has passed, so this duty will be paid at HALF the day rate." : ""),
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Give reason", onPress: () => setOutside({ duty, kind: "late_in", halfPay }) },
+      ],
+    );
+  };
+
   /** More than SIGNOUT_LATE_MINUTES after the end: still allowed, with a reason. */
   const askLateReason = (duty, end, until, what) =>
     Alert.alert(
@@ -246,9 +272,17 @@ export default function useDutyActions(onChanged) {
     );
 
   const submitReason = (reason) => {
-    const { duty, kind } = outside;
+    const { duty, kind, halfPay } = outside;
     setOutside(null);
     const time = nowTime();
+    if (kind === "late_in") {
+      return run(
+        duty,
+        async () => signIn(duty._id, { time, position: await currentPosition(), lateReason: reason }),
+        halfPay ? "Signed in late. This duty will be paid at half the day rate." : "Signed in. Your admin has been told why you were late.",
+        { sign_in: true, signin_time: time, late_signin: true, late_signin_reason: reason, half_pay: !!halfPay },
+      );
+    }
     const late = kind === "late";
     run(
       duty,
@@ -261,15 +295,23 @@ export default function useDutyActions(onChanged) {
     );
   };
 
-  const late = outside?.kind === "late";
+  const modal = {
+    early: { title: "Reason for leaving early", reasons: EARLY_REASONS },
+    late: { title: "Reason for signing out late", reasons: LATE_REASONS },
+    late_in: { title: "Reason for signing in late", reasons: LATE_SIGNIN_REASONS },
+  }[outside?.kind || "early"];
   const earlySignOutModal = (
     <NotAttendedModal
       visible={!!outside}
       onClose={() => setOutside(null)}
       onSubmit={submitReason}
-      title={late ? "Reason for signing out late" : "Reason for leaving early"}
-      subtitle="This is recorded on the duty and sent to your admin."
-      reasons={late ? LATE_REASONS : EARLY_REASONS}
+      title={modal.title}
+      subtitle={
+        outside?.halfPay
+          ? "Recorded on the duty and sent to your admin. This duty will be paid at half the day rate."
+          : "This is recorded on the duty and sent to your admin."
+      }
+      reasons={modal.reasons}
     />
   );
 

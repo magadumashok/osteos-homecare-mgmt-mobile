@@ -105,7 +105,12 @@ export default function DutyDetailScreen({ navigation, route }) {
           <Row icon="log-in-outline" label="Signed in" value={duty.sign_in ? time12(duty.signin_time) : null} />
           <Row icon="log-out-outline" label="Signed out" value={duty.sign_out ? time12(duty.signout_time) : null} />
           <Row icon="alert-circle-outline" label="Not attended" value={duty.not_attended ? duty.not_attended_reason || "Yes" : null} />
-          <Row icon="time-outline" label="Left early" value={duty.early_signout ? duty.early_signout_reason || "Yes" : null} />
+          <Row
+            icon="time-outline"
+            label="Signed in late"
+            value={duty.late_signin ? `${duty.late_signin_reason || "Yes"}${duty.half_pay ? " · Half pay" : ""}` : null}
+          />
+          <Row icon="time-outline" label="Left early"value={duty.early_signout ? duty.early_signout_reason || "Yes" : null} />
           <Row icon="time-outline" label="Signed out late" value={duty.late_signout ? duty.late_signout_reason || "Yes" : null} />
           {!!duty.address && (
             <>

@@ -99,6 +99,7 @@ export default function MySalaryScreen() {
                 <Text key={i} style={styles.duty}>
                   {duty.patient_name || duty.patient_id} · {timeRange(duty.signin_time, duty.signout_time)}
                   {duty.live_in ? " · 24-hour" : ""}
+                  {duty.half_pay ? " · Half pay (late sign-in)" : ""}
                 </Text>
               ))}
             </View>

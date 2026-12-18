@@ -130,6 +130,11 @@ function DutyRow({ duty }) {
       <Text style={styles.meta}>Planned {timeRange(duty.start_time, duty.end_time)}</Text>
       {duty.sign_in ? <Text style={styles.ok}>Actual {timeRange(duty.signin_time, duty.signout_time) || time12(duty.signin_time)}</Text> : null}
       {duty.not_attended && duty.not_attended_reason ? <Text style={styles.bad}>{duty.not_attended_reason}</Text> : null}
+      {duty.late_signin ? (
+        <Text style={styles.bad}>
+          Signed in late{duty.half_pay ? " (half pay)" : ""}: {duty.late_signin_reason || "no reason"}
+        </Text>
+      ) : null}
       {duty.early_signout ? <Text style={styles.bad}>Left early: {duty.early_signout_reason || "no reason"}</Text> : null}
       {duty.late_signout ? (
         <Text style={styles.bad}>

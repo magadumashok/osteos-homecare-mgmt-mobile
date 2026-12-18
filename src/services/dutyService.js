@@ -5,9 +5,11 @@ export const myDuties = (date) => api.get("duties/mine", { params: { date } }).t
 
 export const getDuty = (id) => api.get(`duties/${id}`).then(unwrap);
 
-export const signIn = (id, { time, position }) =>
+/** `lateReason` is required by the server when signing in after the window closes. */
+export const signIn = (id, { time, position, lateReason }) =>
   api
     .post(`duties/${id}/sign-in`, {
+      ...(lateReason ? { late_reason: lateReason } : {}),
       signin_time: time,
       signin_latitude: position?.latitude ?? null,
       signin_longitude: position?.longitude ?? null,
