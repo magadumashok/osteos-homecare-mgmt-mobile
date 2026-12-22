@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -12,6 +12,20 @@ import {
   registerForPushNotifications,
 } from "./utils/pushNotifications";
 import { isSafeRoomUrl, joinRoom } from "./utils/videoCall";
+import { checkForAppUpdate } from "./utils/appUpdates";
+
+/** Checks the Play Store for a new version at launch and when the app is reopened. */
+function AppUpdates() {
+  useEffect(() => {
+    checkForAppUpdate({ force: true });
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") checkForAppUpdate();
+    });
+    return () => sub.remove();
+  }, []);
+
+  return null;
+}
 
 /** Registers for pushes once signed in and shows messages that arrive while open. */
 function PushNotifications() {
@@ -53,6 +67,7 @@ export default function App() {
     <Provider store={store}>
       <SafeAreaProvider>
         <PushNotifications />
+        <AppUpdates />
         <NavigationContainer>
           <StatusBar style="light" />
           <AppNavigator />
